@@ -14,13 +14,9 @@ import asyncio
 import pytest
 
 from mcp_server import state
-from mcp_server.server import (
-    get_claims,
-    list_payments,
-    list_sample_files,
-    load_sample,
-    mcp,
-)
+from mcp_server.server import mcp
+from mcp_server.tools_claims import get_claims
+from mcp_server.tools_file import list_payments, list_sample_files, load_sample
 
 TRACE = "0136505588"  # sample_03_mixed.835's only payment
 

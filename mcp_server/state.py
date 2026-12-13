@@ -12,7 +12,7 @@ The file is held IN MEMORY only and never written to disk (spec G).
 
 import logging
 
-from app.models import File
+from app.models import File, Payment
 from app.parser import parse
 from app.samples import DEFAULT_SAMPLE, read_sample
 
@@ -72,6 +72,33 @@ def current() -> File:
     if _current is None:
         raise ValueError("No 835 file is loaded. Call load_sample() first, or upload a file.")
     return _current
+
+
+def payment_or_none(trace_no: str) -> Payment | str:
+    """Find a payment by trace number, or return a readable error string.
+
+    Every tool that takes a trace number needs the same two checks: is a
+    file loaded, and does that trace number exist. Returning the error
+    as a string rather than raising keeps tool bodies flat, and the
+    message is written for a model to relay to a user.
+
+    Args:
+        trace_no: The payment's TRN02 trace number.
+
+    Returns:
+        The Payment, or an error message explaining what went wrong and
+        which trace numbers the file does contain.
+    """
+    try:
+        parsed = current()
+    except ValueError as exc:
+        return str(exc)
+
+    payment = parsed.payment_by_trace(trace_no)
+    if payment is None:
+        known = ", ".join(p.trace_number for p in parsed.payments) or "none"
+        return f"No payment with trace number {trace_no!r}. Trace numbers in this file: {known}."
+    return payment
 
 
 def source_name() -> str:
