@@ -11,6 +11,7 @@ Design rules:
 import logging
 
 from app.models import Delimiters, File, Party, Payment
+from app.parse_claims import parse_claims
 from app.x12_reader import (
     element_at,
     elements,
@@ -131,6 +132,7 @@ def _parse_payment(segs: list[list[str]], raw: list[str], delimiters: Delimiters
         payment_date=element_at(bpr_parts, 16) or payment_date,
         payer=payer,
         payee=payee,
+        claims=parse_claims(segs, raw, delimiters),
     )
 
 
