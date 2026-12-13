@@ -10,7 +10,7 @@ import pytest
 from x12sdk.generate import generate_835
 
 from app import parser
-from app.models import Reconciliation
+from app.models import Payment, Reconciliation
 from app.reconcile import parse_plb, reconcile
 
 # A payment that balances exactly:
@@ -94,27 +94,12 @@ def test_plb_is_attached_to_the_payment() -> None:
     assert p.provider_adjustments[0].amount == Decimal("-25.00")
 
 
-# ---------------------------------------------------------------- reconcile
-# These tests are the target for reconcile(), which Joash is writing.
-# strict=True means that once it works, these turn into FAILURES telling
-# you to delete the marker. Remove TODO_JOASH from each test as you go.
-TODO_JOASH = pytest.mark.xfail(
-    raises=NotImplementedError,
-    strict=True,
-    reason="reconcile() not implemented yet (Step 6)",
-)
-
-# These are the tests to make pass.
-
-
-@TODO_JOASH
 def test_reconcile_returns_a_reconciliation() -> None:
     result = reconcile(parser.parse(BALANCED).payments[0])
     assert isinstance(result, Reconciliation)
     assert result.trace_number == "TRACE-BAL"
 
 
-@TODO_JOASH
 def test_reconcile_balances_a_correct_file() -> None:
     """Claims 400.00 - PLB (-25.00) = 425.00, which is the BPR."""
     result = reconcile(parser.parse(BALANCED).payments[0])
@@ -126,7 +111,6 @@ def test_reconcile_balances_a_correct_file() -> None:
     assert result.balanced is True
 
 
-@TODO_JOASH
 def test_reconcile_detects_an_overstated_bpr() -> None:
     """BPR claims 435.00 but the file only accounts for 425.00."""
     result = reconcile(parser.parse(UNBALANCED).payments[0])
@@ -135,7 +119,6 @@ def test_reconcile_detects_an_overstated_bpr() -> None:
     assert result.difference == Decimal("10.00")
 
 
-@TODO_JOASH
 def test_reconcile_works_without_any_plb() -> None:
     """No PLB means the total is zero, not a crash."""
     result = reconcile(parser.parse(NO_PLB).payments[0])
@@ -144,7 +127,6 @@ def test_reconcile_works_without_any_plb() -> None:
     assert result.balanced is True
 
 
-@TODO_JOASH
 def test_reconcile_uses_decimal_not_float() -> None:
     """Money must stay exact; see Step 4."""
     result = reconcile(parser.parse(BALANCED).payments[0])
@@ -158,7 +140,6 @@ def test_reconcile_uses_decimal_not_float() -> None:
         assert isinstance(value, Decimal), f"{value!r} is {type(value).__name__}"
 
 
-@TODO_JOASH
 def test_reconcile_does_not_round_away_one_cent() -> None:
     """A one-cent mismatch is exactly what this function must catch."""
     one_cent_off = BALANCED.replace("BPR*I*425.00*C*CHK", "BPR*I*425.01*C*CHK")
@@ -167,7 +148,6 @@ def test_reconcile_does_not_round_away_one_cent() -> None:
     assert result.difference == Decimal("0.01")
 
 
-@TODO_JOASH
 def test_reconcile_counts_claim_payments_only_not_adjustments() -> None:
     """CLP04 is the sum; CAS amounts must NOT be added in.
 
@@ -178,9 +158,7 @@ def test_reconcile_counts_claim_payments_only_not_adjustments() -> None:
     assert result.claims_paid_total == Decimal("400.00")
 
 
-@TODO_JOASH
 @pytest.mark.parametrize("seed", [0, 1, 2, 3, 5, 7, 11, 13])
-@TODO_JOASH
 def test_generated_files_all_balance(seed: int) -> None:
     """Spec C: report a mismatch. Real x12sdk files must balance."""
     payment = parser.parse(generate_835(seed=seed, claims=3)).payments[0]
@@ -188,7 +166,6 @@ def test_generated_files_all_balance(seed: int) -> None:
     assert result.balanced, result.describe()
 
 
-@TODO_JOASH
 def test_describe_reads_well_both_ways() -> None:
     """The string goes to a human and to an LLM, so it must be clear."""
     good = reconcile(parser.parse(BALANCED).payments[0]).describe()
@@ -198,3 +175,93 @@ def test_describe_reads_well_both_ways() -> None:
     bad = reconcile(parser.parse(UNBALANCED).payments[0]).describe()
     assert "DOES NOT BALANCE" in bad
     assert "10.00" in bad
+
+
+def test_reconcile_handles_a_payment_with_no_claims_and_no_plb() -> None:
+    """A zero-dollar or notification-only payment must still work.
+
+    Catches the sum() start-value bug: with empty lists, sum() returns
+    the integer 0 rather than Decimal("0"), so the totals silently stop
+    being Decimal even though Reconciliation declares them as such.
+    """
+    empty = Payment(
+        transaction_control_number="0001",
+        trace_number="TRACE-EMPTY",
+        amount=Decimal("0.00"),
+    )
+    result = reconcile(empty)
+
+    assert result.balanced is True
+    assert result.claims_paid_total == Decimal("0")
+    assert result.provider_adjustment_total == Decimal("0")
+
+    # The types, not just the values. This is the half that fails today.
+    assert isinstance(result.claims_paid_total, Decimal)
+    assert isinstance(result.provider_adjustment_total, Decimal)
+    assert isinstance(result.expected_amount, Decimal)
+
+    # And money formatting must not explode downstream.
+    assert result.claims_paid_total.quantize(Decimal("0.01")) == Decimal("0.00")
+
+
+# -------------------------------------------------- Joash's tests to write
+
+
+def test_reconcile_detects_an_understated_bpr() -> None:
+    """A payer paying LESS than its own claim list accounts for.
+
+    The existing overstated test uses 435.00 against an expected 425.00
+    and asserts difference == 10.00. Write the mirror image: make BPR
+    415.00 and assert the difference is negative, which is how a caller
+    tells "paid too little" from "paid too much".
+
+    Start from the BALANCED fixture and .replace() the BPR amount, the
+    way UNBALANCED does at the top of this file.
+    """
+    text = BALANCED.replace("BPR*I*425.00*C*CHK", "BPR*I*415.00*C*CHK")
+    result = reconcile(parser.parse(text).payments[0])
+    assert result.expected_amount == Decimal("425.00")
+    assert result.difference == Decimal("-10.00")
+    assert result.balanced is False
+
+
+def test_reconcile_with_a_positive_plb_reduces_the_expected_amount() -> None:
+    """A POSITIVE PLB is money clawed back, so the cheque is smaller.
+
+    Every fixture here uses a negative PLB (-25.00), which INCREASES the
+    cheque. Prove the other direction works too.
+
+    Take BALANCED, change the PLB from -25.00 to +25.00, and work out by
+    hand what BPR must be for the file to balance:
+        claims 400.00 - PLB 25.00 = ?
+    Then set BPR to that and assert it balances.
+    """
+    text = BALANCED.replace("PLB*1234567890*20251231*L6*-25.00", "PLB*1234567890*20251231*L6*25.00")
+    text = text.replace("BPR*I*425.00*C*CHK", "BPR*I*375.00*C*CHK")
+    result = reconcile(parser.parse(text).payments[0])
+    assert result.expected_amount == Decimal("375.00")
+    assert result.difference == Decimal("0")
+    assert result.balanced is True
+
+
+def test_reconcile_adds_up_several_provider_adjustments() -> None:
+    """One payment can carry more than one PLB segment.
+
+    Add a second PLB line to the BALANCED fixture, then assert that
+    provider_adjustment_total is the SUM of both, and that
+    expected_amount reflects both. Choose amounts that keep the file
+    balanced, or adjust BPR to match.
+
+    This is the test that would catch a parser that only read the first
+    PLB segment and ignored the rest.
+    """
+    text = BALANCED.replace(
+        "PLB*1234567890*20251231*L6*-25.00~",
+        "PLB*1234567890*20251231*L6*-25.00~\nPLB*1234567890*20251231*WO*-10.00~",
+    )
+    text = text.replace("BPR*I*425.00*C*CHK", "BPR*I*435.00*C*CHK")
+    result = reconcile(parser.parse(text).payments[0])
+    assert result.provider_adjustment_total == Decimal("-35.00")
+    assert result.expected_amount == Decimal("435.00")
+    assert result.difference == Decimal("0")
+    assert result.balanced is True

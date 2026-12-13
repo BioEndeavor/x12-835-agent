@@ -11,7 +11,7 @@ Verified against 20 generated files, exact to the cent.
 """
 
 import logging
-from decimal import Decimal  # noqa: F401  (needed by reconcile(), below)
+from decimal import Decimal
 
 from app.models import Payment, ProviderAdjustment, Reconciliation
 from app.x12_reader import element_at, to_money
@@ -98,5 +98,18 @@ def reconcile(payment: Payment) -> Reconciliation:
         expected amount, and the difference (bpr_amount - expected).
         difference is Decimal("0") when the payment balances.
     """
-    # TODO(joash): implement
-    raise NotImplementedError
+    bpr_amount = payment.amount
+    claims_paid_total = sum((claim.paid_amount for claim in payment.claims), Decimal("0"))
+    provider_adjustment_total = sum(
+        (adj.amount for adj in payment.provider_adjustments), Decimal("0")
+    )
+    expected_amount = claims_paid_total - provider_adjustment_total
+    difference = bpr_amount - expected_amount
+    return Reconciliation(
+        trace_number=payment.trace_number,
+        bpr_amount=bpr_amount,
+        claims_paid_total=claims_paid_total,
+        provider_adjustment_total=provider_adjustment_total,
+        expected_amount=expected_amount,
+        difference=difference,
+    )

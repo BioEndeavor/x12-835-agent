@@ -4,6 +4,9 @@
 # Personal working notes + progress log (see CLAUDE.md)
 CLAUDE.local.md
 
+# Interview prep - personal, not part of the project
+docs/interview-prep.md
+
 # Per-machine Claude Code settings (can contain local paths)
 .claude/settings.local.json
 
