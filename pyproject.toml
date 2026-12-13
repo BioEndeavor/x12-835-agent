@@ -1,0 +1,25 @@
+# Tooling config only. Dependencies live in requirements.txt.
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+# E/F = pycodestyle+pyflakes, I = import order, D = docstrings,
+# ANN = type annotations, B = common bugs, UP = modern syntax.
+select = ["E", "F", "I", "D", "ANN", "B", "UP"]
+ignore = [
+    "D203",  # conflicts with D211
+    "D213",  # conflicts with D212
+    "ANN401",  # Any is sometimes the honest type for **kwargs
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# Tests document themselves through their names; fixtures are untyped.
+"tests/*" = ["D103", "ANN001", "ANN201"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
