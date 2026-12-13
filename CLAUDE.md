@@ -34,6 +34,9 @@ ACCURACY RULES (no hallucination)
   installed version of each package in Phase 1.
 - If a source doesn't answer something, say "not verified" and ask me.
   Never guess.
+- If a source listed below is unusable (dead, paywalled, JS-rendered),
+  STOP and ask before substituting another. Record the failure here
+  with the date and what was observed, so it is not retried.
 
 CODING STANDARDS
 Python
@@ -60,7 +63,16 @@ General
 SOURCES
 - X12 codes: https://x12.org/codes (CARC, RARC, group codes, provider
   adjustment reason codes)
-- 835 segment structure (free): https://www.stedi.com/app/guides/view/hipaa/835/01GRYB6DS30MGXWBPFZCM3695E
+- 835 segment structure: x12sdk==3.2.0, module x12sdk.v5010.segments
+  (pydantic models for guide 005010X221A1: docstrings carry official
+  segment names, field order is X12 element order, inner Enums carry
+  code values). Version-locked and offline; app/segments.py derives its
+  table from it at import rather than transcribing it.
+- NOT USABLE - Stedi 835 guide (listed here originally):
+  https://www.stedi.com/app/guides/view/hipaa/835/01GRYB6DS30MGXWBPFZCM3695E
+  Verified 2026-12-13: 308-redirects to portal.stedi.com, returns HTTP
+  200, but the body is JavaScript-rendered so a text fetch yields only
+  the page title. Do not retry; use x12sdk above.
 - 835 rules in practice: CMS 835 companion guide
   https://www.cgsmedicare.com/pdf/edi/835_compguide.pdf
 - LangGraph interrupts: https://docs.langchain.com/oss/python/langgraph/interrupts
