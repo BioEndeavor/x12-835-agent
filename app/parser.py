@@ -12,6 +12,7 @@ import logging
 
 from app.models import Delimiters, File, Party, Payment
 from app.parse_claims import parse_claims
+from app.reconcile import parse_plb
 from app.x12_reader import (
     element_at,
     elements,
@@ -92,6 +93,7 @@ def _parse_payment(segs: list[list[str]], raw: list[str], delimiters: Delimiters
         ValueError: If the required BPR or TRN is missing or malformed.
     """
     control_number = element_at(segs[0], 2) or ""
+    plb: list = []
     bpr = trn = None
     payer = payee = None
     payment_date = None
@@ -106,6 +108,8 @@ def _parse_payment(segs: list[list[str]], raw: list[str], delimiters: Delimiters
             trn = seg
         elif segment_id == "DTM" and element_at(seg, 1) == _DTM_PRODUCTION:
             payment_date = element_at(seg, 2)
+        elif segment_id == "PLB":
+            plb.extend(parse_plb(seg, raw[index], delimiters.component))
         elif segment_id == "N1":
             party, index = _parse_party(segs, index)
             if party.entity_code == _PAYER:
@@ -133,6 +137,7 @@ def _parse_payment(segs: list[list[str]], raw: list[str], delimiters: Delimiters
         payer=payer,
         payee=payee,
         claims=parse_claims(segs, raw, delimiters),
+        provider_adjustments=tuple(plb),
     )
 
 
