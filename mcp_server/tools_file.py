@@ -35,6 +35,35 @@ def load_sample(name: str = DEFAULT_SAMPLE) -> str:
 
 
 @mcp.tool()
+def load_text(text: str, source: str = "uploaded file") -> str:
+    """Load a raw 835 file supplied by the caller, not by the model.
+
+    This is the API's channel into the server: FastAPI holds each session's
+    uploaded text and passes it in here when it starts a server for that
+    session. It is deliberately hidden from the model's tool list, because
+    the model has no business choosing which file it is looking at, and
+    because a whole 835 as a tool argument would be sent through the model
+    for no reason.
+
+    Args:
+        text: The raw 835 contents.
+        source: A label for error messages, e.g. the uploaded filename.
+
+    Returns:
+        A confirmation naming the source and how many payments it holds.
+    """
+    try:
+        parsed = state.load_text(text, source)
+    except ValueError as exc:
+        return f"Could not load {source!r}: {exc}"
+    return (
+        f"Loaded {source}: {len(parsed.payments)} payment(s), "
+        f"{sum(p.claim_count for p in parsed.payments)} claim(s). "
+        f"X12 version {parsed.version}."
+    )
+
+
+@mcp.tool()
 def list_sample_files() -> str:
     """List the sample 835 files available to load.
 

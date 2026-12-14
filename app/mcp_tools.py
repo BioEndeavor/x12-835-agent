@@ -37,6 +37,11 @@ SERVER_COMMAND = sys.executable
 SERVER_ARGS = ["-m", "mcp_server.server"]
 
 LOAD_SAMPLE = "load_sample"
+LOAD_TEXT = "load_text"
+
+# Tools the API drives itself and the model must never see. Which file is
+# being looked at is the session's business, not the model's.
+CLIENT_ONLY_TOOLS = frozenset({LOAD_TEXT})
 
 
 def to_anthropic_tool(tool: Any) -> ToolParam:
@@ -129,7 +134,11 @@ async def mcp_tools(preload: bool = True) -> AsyncGenerator[tuple[list[ToolParam
         async with ClientSession(read, write) as session:
             await session.initialize()
             listed = await session.list_tools()
-            tools = [to_anthropic_tool(tool) for tool in listed.tools]
+            tools = [
+                to_anthropic_tool(tool)
+                for tool in listed.tools
+                if tool.name not in CLIENT_ONLY_TOOLS
+            ]
             logger.info("loaded %d tools from the MCP server", len(tools))
             if preload:
                 await session.call_tool(LOAD_SAMPLE, {})
@@ -137,8 +146,12 @@ async def mcp_tools(preload: bool = True) -> AsyncGenerator[tuple[list[ToolParam
 
 
 @asynccontextmanager
-async def langchain_mcp_tools(preload: bool = True) -> AsyncGenerator[list[BaseTool]]:
-    """Start the MCP server and yield its tools in LangChain's shape.
+async def langchain_mcp_tools(
+    text: str | None = None,
+    source: str = "uploaded file",
+    sample: str | None = None,
+) -> AsyncGenerator[list[BaseTool]]:
+    """Start an MCP server holding one caller's file and yield its tools.
 
     The same server and the same session as mcp_tools() above; only the tool
     shape differs. The custom agent wants Anthropic ToolParams, while the
@@ -146,19 +159,31 @@ async def langchain_mcp_tools(preload: bool = True) -> AsyncGenerator[list[BaseT
     model. load_mcp_tools does that conversion, verified against the
     installed langchain-mcp-adapters==0.3.2.
 
+    ISOLATION. The server keeps its parsed file in module state, so this
+    starts a server process per caller and loads that caller's file into it.
+    Two sessions therefore cannot see each other's data, because they do not
+    share a process - which is how stdio MCP is designed to work. The cost is
+    one process spawn per call.
+
     Args:
-        preload: Call load_sample once on connect, so the server has a file
-            before the model is asked anything about it.
+        text: A caller's raw 835, loaded over the client-only load_text tool.
+        source: A label for that text in error messages.
+        sample: A bundled sample to load instead. Ignored if text is given.
+            With neither, the default sample is loaded, which is what the CLI
+            and the tests want.
 
     Yields:
-        The server's tools as LangChain BaseTools, ready for bind_tools.
+        The server's tools as LangChain BaseTools, ready for bind_tools, with
+        the client-only tools removed.
     """
     params = StdioServerParameters(command=SERVER_COMMAND, args=SERVER_ARGS, cwd=str(PROJECT_ROOT))
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
-            if preload:
-                await session.call_tool(LOAD_SAMPLE, {})
-            tools = await load_mcp_tools(session)
+            if text is not None:
+                await session.call_tool(LOAD_TEXT, {"text": text, "source": source})
+            else:
+                await session.call_tool(LOAD_SAMPLE, {"name": sample} if sample else {})
+            tools = [t for t in await load_mcp_tools(session) if t.name not in CLIENT_ONLY_TOOLS]
             logger.info("loaded %d LangChain tools from the MCP server", len(tools))
             yield tools

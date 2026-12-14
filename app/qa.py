@@ -141,14 +141,19 @@ async def answer_question(
 
 
 async def qa_node(state: AgentState) -> dict[str, str]:
-    """Answer state["question"] against the file held by the MCP server.
+    """Answer state["question"] against this caller's file.
+
+    The file comes from state["text"] when the API put it there, so each
+    caller's question is answered by a server process holding their own
+    upload. With no text, the default sample is loaded, which is what the
+    CLI and the tests want.
 
     This node is async because the MCP session is, which means a run that
     reaches it must use graph.ainvoke, not graph.invoke. Runs that go down
     the parse branch are unaffected.
 
     Args:
-        state: Must contain "question".
+        state: Must contain "question". May contain "text" and "sample".
 
     Returns:
         {"answer": ...}, or {"error": ...} if the lookup failed outright.
@@ -157,7 +162,7 @@ async def qa_node(state: AgentState) -> dict[str, str]:
 
     question = state["question"]
     try:
-        async with langchain_mcp_tools() as tools:
+        async with langchain_mcp_tools(text=state.get("text"), sample=state.get("sample")) as tools:
             answer = await answer_question(question, tools, _model())
     except Exception as exc:  # The API needs a message, not a dead run.
         logger.exception("Q&A failed")

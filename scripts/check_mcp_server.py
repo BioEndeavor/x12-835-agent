@@ -23,6 +23,8 @@ logging.disable(logging.CRITICAL)
 SERVER_COMMAND = ".venv/bin/python"
 SERVER_ARGS = ["-m", "mcp_server.server"]
 BALANCE_CLAIM = "SPLIT1005"  # the split whose parts must sum exactly
+# 10 tools from spec D plus load_text, the API's own channel into the server.
+EXPECTED_TOOLS = 11
 BALANCED = "add up to the unpaid amount exactly"
 
 
@@ -56,7 +58,7 @@ async def check() -> bool:
         print(f"\ntrace_amount({BALANCE_CLAIM}) balances: {balanced}")
         if not balanced:
             print(text)
-        return balanced and len(tools) == 10 and len(prompts) == 1
+        return balanced and len(tools) == EXPECTED_TOOLS and len(prompts) == 1
 
 
 def main() -> None:
