@@ -6,6 +6,7 @@ deterministic - and they still prove the loop's contract: tool_use blocks
 go back verbatim, every one gets a result, and the loop terminates.
 """
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -90,14 +91,18 @@ class FakeMessages:
         self.replies = replies
         self.calls: list[dict[str, Any]] = []
 
-    def create(self, **kwargs: Any) -> Message:
-        """Record the request and return the next scripted reply."""
+    async def create(self, **kwargs: Any) -> Message:
+        """Record the request and return the next scripted reply.
+
+        Async because the loop now awaits it: the MCP client is async, so
+        the agent is too.
+        """
         self.calls.append(kwargs)
         return self.replies[len(self.calls) - 1]
 
 
 class FakeClient:
-    """Stands in for anthropic.Anthropic."""
+    """Stands in for anthropic.AsyncAnthropic."""
 
     def __init__(self, replies: list[Message]) -> None:
         """Expose a .messages attribute like the real client does."""
@@ -110,16 +115,30 @@ def fake_anthropic(monkeypatch: pytest.MonkeyPatch) -> Any:
 
     def install(replies: list[Message]) -> FakeClient:
         client = FakeClient(replies)
-        monkeypatch.setattr(custom_agent, "Anthropic", lambda **_: client)
+        monkeypatch.setattr(custom_agent, "AsyncAnthropic", lambda **_: client)
         monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
         return client
 
     return install
 
 
+async def _local_caller(name: str, arguments: dict[str, Any]) -> tuple[str, bool]:
+    """Call Step 10's hand-written dispatch, as the MCP session would."""
+    return run_tool(name, arguments)
+
+
+def _run(question: str, **kwargs: Any) -> str:
+    """Drive the async loop from a sync test.
+
+    CLAUDE.md pins the packages, so there is no pytest-asyncio. asyncio.run
+    inside a sync test is the same trick Step 8 used for list_tools.
+    """
+    return asyncio.run(custom_agent.run_agent(question, TOOLS, _local_caller, **kwargs))
+
+
 def test_loop_stops_when_stop_reason_is_not_tool_use(fake_anthropic: Any) -> None:
     client = fake_anthropic([_message("end_turn", [TextBlock(type="text", text="Paid in full.")])])
-    assert custom_agent.run_agent("who paid?") == "Paid in full."
+    assert _run("who paid?") == "Paid in full."
     assert len(client.messages.calls) == 1
 
 
@@ -134,7 +153,7 @@ def test_loop_runs_the_tool_then_answers(fake_anthropic: Any) -> None:
             _message("end_turn", [TextBlock(type="text", text="It was denied, CO-197.")]),
         ]
     )
-    answer = custom_agent.run_agent("why was LAB1003 denied?")
+    answer = _run("why was LAB1003 denied?")
     assert answer == "It was denied, CO-197."
     assert len(client.messages.calls) == 2
 
@@ -152,7 +171,7 @@ def test_loop_gives_up_rather_than_spinning_forever(fake_anthropic: Any) -> None
     """A model that only ever calls tools must not loop without end."""
     tool_use = ToolUseBlock(id="t", type="tool_use", name=FIND_CLAIM, input={"query": "x"})
     client = fake_anthropic([_message("tool_use", [tool_use]) for _ in range(3)])
-    answer = custom_agent.run_agent("loop forever", max_turns=3)
+    answer = _run("loop forever", max_turns=3)
     assert "Gave up after 3 turns" in answer
     assert len(client.messages.calls) == 3
 
@@ -161,7 +180,7 @@ def test_run_agent_refuses_without_an_api_key(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setattr(custom_agent, "load_config", lambda: _keyless_config())
     with pytest.raises(ValueError, match="ANTHROPIC_API_KEY"):
-        custom_agent.run_agent("anything")
+        _run("anything")
 
 
 def _keyless_config() -> Any:

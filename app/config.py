@@ -55,7 +55,7 @@ def split_model_id(model: str) -> tuple[str, str]:
     provider, model_name = model.split(MODEL_SEPARATOR, 1)
     if not provider or not model_name:
         raise ValueError(f"MODEL must be 'provider:model', got {model!r}")
-    return provider, model_name
+    return provider.strip(), model_name.strip()
 
 
 @dataclass(frozen=True)
