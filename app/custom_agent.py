@@ -92,6 +92,7 @@ async def run_agent(
     tools: list[ToolParam],
     call_tool: ToolCaller,
     max_turns: int = MAX_TURNS,
+    model: str | None = None,
 ) -> str:
     """Answer a question about the remittance, calling tools as needed.
 
@@ -100,6 +101,8 @@ async def run_agent(
         tools: The tool definitions to offer the model.
         call_tool: How to run one of them.
         max_turns: How many times the model may be called before giving up.
+        model: A "provider:model" override, from the API. The provider
+            half is dropped: this loop always speaks to Anthropic.
 
     Returns:
         The model's final answer.
@@ -110,7 +113,7 @@ async def run_agent(
     config = load_config()
     if not config.anthropic_api_key:
         raise ValueError("ANTHROPIC_API_KEY is not set; put it in .env")
-    _, model_name = split_model_id(config.model)
+    _, model_name = split_model_id(model or config.model)
 
     client = AsyncAnthropic(api_key=config.anthropic_api_key)
     messages: list[MessageParam] = [{"role": "user", "content": question}]

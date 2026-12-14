@@ -116,9 +116,15 @@ class Claim:
 
     @property
     def all_adjustments(self) -> tuple[Adjustment, ...]:
-        """Claim-level and line-level adjustments together."""
+        """Claim-level and line-level adjustments together.
+
+        Both sides are re-wrapped in tuple() rather than concatenated as they
+        are, because a Claim that has been through LangGraph's checkpointer
+        comes back with lists: msgpack has one sequence type, so the tuples
+        the parser built are restored as lists. Measured, not assumed.
+        """
         line_level = tuple(a for line in self.service_lines for a in line.adjustments)
-        return self.adjustments + line_level
+        return tuple(self.adjustments) + line_level
 
 
 @dataclass(frozen=True)

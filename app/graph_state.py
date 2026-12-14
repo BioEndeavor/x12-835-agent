@@ -28,6 +28,8 @@ class AgentState(TypedDict, total=False):
         question: A free-text question about the loaded file. Its presence
             is what sends a run down the Q&A branch instead of parse.
         answer: What Q&A produced, built only from tool results.
+        model: A "provider:model" override for this run, from the UI.
+            Absent means the one in .env.
         parsed: What parse produced.
         flagged: What analyse produced.
         needs_review: Whether a human must sign off (Step 14 acts on it).
@@ -43,6 +45,7 @@ class AgentState(TypedDict, total=False):
     sample: str
     question: str
     answer: str
+    model: str
     parsed: File
     flagged: tuple[FlaggedClaim, ...]
     needs_review: bool

@@ -17,17 +17,21 @@ from app.graph_state import AgentState
 logger = logging.getLogger(__name__)
 
 
-def _model() -> BaseChatModel:
-    """Build the chat model named by MODEL in .env.
+def _model(name: str | None = None) -> BaseChatModel:
+    """Build a chat model, defaulting to MODEL in .env.
 
     init_chat_model takes "provider:model" directly, which is why MODEL is
     stored in that form. Switching to OpenAI is a one-line .env change:
     MODEL=openai:gpt-4o-mini.
 
+    Args:
+        name: A "provider:model" string to use instead of the configured
+            one. The API passes the model the caller chose in the UI.
+
     Returns:
         A LangChain chat model.
     """
-    return init_chat_model(load_config().model)
+    return init_chat_model(name or load_config().model)
 
 
 def reply_text(reply: Any) -> str:
@@ -74,7 +78,7 @@ def explain_node(state: AgentState) -> dict[str, Any]:
     flagged = state.get("flagged") or ()
     if not flagged:
         return {"explanations": {}, "report": "No claims need attention."}
-    model = _model()
+    model = _model(state.get("model"))
     explanations: dict[str, str] = {}
     for claim in flagged:
         reply = model.invoke([("system", EXPLAIN_SYSTEM), ("human", claim_facts(claim))])

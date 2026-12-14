@@ -163,7 +163,7 @@ async def qa_node(state: AgentState) -> dict[str, str]:
     question = state["question"]
     try:
         async with langchain_mcp_tools(text=state.get("text"), sample=state.get("sample")) as tools:
-            answer = await answer_question(question, tools, _model())
+            answer = await answer_question(question, tools, _model(state.get("model")))
     except Exception as exc:  # The API needs a message, not a dead run.
         logger.exception("Q&A failed")
         return {"error": f"Could not answer that question: {exc}"}

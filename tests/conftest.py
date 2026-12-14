@@ -35,7 +35,8 @@ class FakeModel:
 def fake_model(monkeypatch: pytest.MonkeyPatch) -> FakeModel:
     """Replace the chat model so no test calls an API."""
     model = FakeModel()
-    monkeypatch.setattr("app.explain_node._model", lambda: model)
+    # Accepts the optional per-run model override the API passes.
+    monkeypatch.setattr("app.explain_node._model", lambda name=None: model)
     return model
 
 

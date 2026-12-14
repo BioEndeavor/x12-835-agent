@@ -6,6 +6,10 @@ frontend's types can import the shapes without importing the app.
 
 from pydantic import BaseModel
 
+# The two agents SPEC I compares. Named here so no route holds the strings.
+GRAPH_AGENT = "graph"
+CUSTOM_AGENT = "custom"
+
 
 class ReviewBody(BaseModel):
     """A reviewer's decision on a paused run.
@@ -28,7 +32,13 @@ class AskBody(BaseModel):
     Attributes:
         session_id: Which file to answer about.
         question: The clerk's question, in plain English.
+        agent: Which agent answers it - "graph" runs the Q&A node, "custom"
+            runs the hand-written while-loop over the same MCP tools. SPEC I
+            compares the two, so the UI can switch between them.
+        model: A "provider:model" override for this question.
     """
 
     session_id: str
     question: str
+    agent: str = GRAPH_AGENT
+    model: str | None = None

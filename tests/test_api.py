@@ -256,3 +256,44 @@ def test_text_from_bytes_names_the_file_in_its_errors() -> None:
     """The clerk uploaded several files; the message must say which failed."""
     with pytest.raises(ValueError, match="letter.txt"):
         uploads.text_from_bytes(b"not an 835 at all", "letter.txt")
+
+
+def test_a_claim_survives_the_checkpointer_round_trip(client: TestClient, fake_model: Any) -> None:
+    """A resumed run must still read its adjustments.
+
+    LangGraph's msgpack restores tuples as lists, so all_adjustments must
+    not concatenate the two sequences as they are.
+
+    This broke /review but not /analyze: only a resumed run reads state that
+    has been through the checkpointer.
+    """
+    started = _analyze_sample(client)
+    reply = client.post(
+        f"/review/{started['thread_id']}",
+        json={"session_id": started["session_id"], "approved": True},
+    )
+    assert reply.status_code == 200, reply.text
+    claims = reply.json()["file"]["payments"][0]["claims"]
+    split = next(c for c in claims if c["claim_id"] == "SPLIT1005")
+    assert [a["code"] for a in split["adjustments"]] == ["CO-45", "PR-2", "CO-97"]
+
+
+def test_analyze_returns_payment_cards_and_claim_rows(client: TestClient, fake_model: Any) -> None:
+    """The frontend needs data, not only the prose report."""
+    body = _analyze_sample(client)
+    payment = body["file"]["payments"][0]
+    assert payment["trace_number"] == "0136505588"
+    assert payment["payer"] == "SAMPLE MUTUAL"
+    assert payment["reconciled"] is True
+    assert payment["claim_count"] == len(payment["claims"])
+    denied = next(c for c in payment["claims"] if c["claim_id"] == "LAB1003")
+    assert denied["next_step"] == "appeal"
+    assert denied["unpaid"] == "500.00"
+
+
+def test_money_is_returned_as_a_string_not_a_float(client: TestClient, fake_model: Any) -> None:
+    """A float here would undo the Decimal the parser kept all the way."""
+    body = _analyze_sample(client)
+    payment = body["file"]["payments"][0]
+    assert isinstance(payment["amount"], str)
+    assert all(isinstance(c["unpaid"], str) for c in payment["claims"])

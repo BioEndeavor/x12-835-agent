@@ -118,13 +118,20 @@ def make_caller(session: ClientSession) -> ToolCaller:
 
 
 @asynccontextmanager
-async def mcp_tools(preload: bool = True) -> AsyncGenerator[tuple[list[ToolParam], ToolCaller]]:
+async def mcp_tools(
+    text: str | None = None,
+    source: str = "uploaded file",
+    preload: bool = True,
+) -> AsyncGenerator[tuple[list[ToolParam], ToolCaller]]:
     """Start the MCP server and yield its tools plus a way to call them.
 
     Args:
-        preload: Call load_sample once on connect. The server starts with no
-            file, so without this the model must spend a turn loading one
-            before it can answer anything.
+        text: A caller's raw 835, loaded over the client-only load_text tool.
+            This is how the API gives the custom agent one session's file.
+        source: A label for that text in error messages.
+        preload: With no text, call load_sample once on connect. The server
+            starts with no file, so without this the model must spend a turn
+            loading one before it can answer anything.
 
     Yields:
         A pair of (tools in Anthropic format, an async tool caller).
@@ -140,7 +147,9 @@ async def mcp_tools(preload: bool = True) -> AsyncGenerator[tuple[list[ToolParam
                 if tool.name not in CLIENT_ONLY_TOOLS
             ]
             logger.info("loaded %d tools from the MCP server", len(tools))
-            if preload:
+            if text is not None:
+                await session.call_tool(LOAD_TEXT, {"text": text, "source": source})
+            elif preload:
                 await session.call_tool(LOAD_SAMPLE, {})
             yield tools, make_caller(session)
 
