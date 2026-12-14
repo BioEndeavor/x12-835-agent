@@ -12,6 +12,7 @@ from decimal import Decimal
 
 import pytest
 from langgraph.graph import END
+from langgraph.types import Command
 
 from app.analysis import ACTIONABLE, DENIED, UNDERPAID, FlaggedClaim, flag_claims
 from app.explain import (
@@ -24,10 +25,12 @@ from app.explain import (
     group_by_payment,
     next_step,
 )
+from app.explain_node import explain_node, reply_text
 from app.graph_agent import build_graph
-from app.graph_nodes import ANALYSE, explain_node, parse_node, reply_text, route_after_parse
+from app.graph_nodes import parse_node, route_after_parse
+from app.graph_state import ANALYSE
 from app.samples import load_sample
-from tests.conftest import FakeModel, FakeReply
+from tests.conftest import FakeModel, FakeReply, thread
 
 
 def _claim(
@@ -213,15 +216,23 @@ def test_the_graph_now_has_an_explain_node() -> None:
 
 
 def test_the_graph_runs_parse_analyse_explain(fake_model: FakeModel) -> None:
-    result = build_graph().invoke({"sample": "sample_03_mixed.835"})
-    assert len(result["flagged"]) == 4
+    """Step 14 added a review gate, so this sample pauses before explaining.
+
+    The denial has to be approved first - which is the point of the gate.
+    """
+    graph = build_graph()
+    config = thread("explain-sample")
+    paused = graph.invoke({"sample": "sample_03_mixed.835"}, config=config)
+    assert len(paused["flagged"]) == 4
+
+    result = graph.invoke(Command(resume=True), config=config)
     assert len(result["explanations"]) == 4
     assert "NEXT STEP:" in result["report"]
 
 
 def test_a_parse_failure_skips_analyse_and_explain(fake_model: FakeModel) -> None:
     """The conditional edge must route straight to END, not run the model."""
-    result = build_graph().invoke({"text": "not an 835"})
+    result = build_graph().invoke({"text": "not an 835"}, config=thread("explain-bad"))
     assert result["error"]
     assert "explanations" not in result
     assert fake_model.prompts == []

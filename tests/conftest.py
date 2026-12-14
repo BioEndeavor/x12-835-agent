@@ -35,5 +35,21 @@ class FakeModel:
 def fake_model(monkeypatch: pytest.MonkeyPatch) -> FakeModel:
     """Replace the chat model so no test calls an API."""
     model = FakeModel()
-    monkeypatch.setattr("app.graph_nodes._model", lambda: model)
+    monkeypatch.setattr("app.explain_node._model", lambda: model)
     return model
+
+
+def thread(name: str) -> dict[str, dict[str, str]]:
+    """Build the config a checkpointed graph requires.
+
+    Once build_graph() has a checkpointer, invoke() refuses to run without a
+    thread_id: it is the key the state is saved under. Each test uses its own
+    so saved runs cannot leak between tests.
+
+    Args:
+        name: Anything unique to this test.
+
+    Returns:
+        The config dict LangGraph expects.
+    """
+    return {"configurable": {"thread_id": name}}

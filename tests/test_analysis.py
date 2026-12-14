@@ -25,7 +25,7 @@ from app.analysis import (
 )
 from app.graph_agent import build_graph
 from app.samples import load_sample
-from tests.conftest import FakeModel
+from tests.conftest import FakeModel, thread
 
 
 @pytest.fixture(scope="module")
@@ -150,7 +150,9 @@ def test_the_graph_has_the_two_step_12_nodes() -> None:
 
 
 def test_the_graph_parses_and_analyses_a_sample(fake_model: FakeModel) -> None:
-    result = build_graph().invoke({"sample": "sample_03_mixed.835"})
+    result = build_graph().invoke(
+        {"sample": "sample_03_mixed.835"}, config=thread("analysis-sample")
+    )
     assert "error" not in result
     assert len(result["parsed"].payments) == 1
     assert len(result["flagged"]) == 4
@@ -161,12 +163,16 @@ def test_the_graph_accepts_raw_text_too(fake_model: FakeModel) -> None:
     """Step 16 uploads a file; it will pass text, not a sample name."""
     from app.samples import read_sample
 
-    result = build_graph().invoke({"text": read_sample("sample_03_mixed.835")})
+    result = build_graph().invoke(
+        {"text": read_sample("sample_03_mixed.835")}, config=thread("analysis-text")
+    )
     assert len(result["flagged"]) == 4
 
 
 def test_bad_input_is_reported_in_the_state_not_raised(fake_model: FakeModel) -> None:
     """A node that raises kills the run. The API needs a 400, not a 500."""
-    result = build_graph().invoke({"text": "this is not an 835 file"})
+    result = build_graph().invoke(
+        {"text": "this is not an 835 file"}, config=thread("analysis-bad")
+    )
     assert result["error"]
     assert "flagged" not in result
