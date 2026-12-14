@@ -35,7 +35,8 @@ class FlaggedClaim:
         unpaid_amount: Billed minus paid.
         patient_responsibility: Total of the PR-group adjustments.
         flags: Why it was flagged: any of DENIED, UNDERPAID, ACTIONABLE.
-        reason_codes: Every CARC on the claim, as "CO-45" strings.
+        reason_codes: Every CARC on the claim, as "CO-45" strings, for display.
+        carc_codes: The same codes bare, e.g. ("45", "2"), for lookups.
     """
 
     claim_id: str
@@ -47,6 +48,7 @@ class FlaggedClaim:
     patient_responsibility: Decimal
     flags: tuple[str, ...]
     reason_codes: tuple[str, ...] = field(default=())
+    carc_codes: tuple[str, ...] = field(default=())
 
 
 def patient_share(claim: Claim) -> Decimal:
@@ -124,6 +126,7 @@ def flag_claims(parsed: File) -> tuple[FlaggedClaim, ...]:
                     reason_codes=tuple(
                         f"{adj.group_code}-{adj.reason_code}" for adj in claim.all_adjustments
                     ),
+                    carc_codes=tuple(adj.reason_code for adj in claim.all_adjustments),
                 )
             )
     return tuple(flagged)
