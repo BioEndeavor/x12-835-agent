@@ -22,6 +22,42 @@ DEFAULT_MODEL = "anthropic:claude-haiku-5-5"
 DEFAULT_REVIEW_THRESHOLD = 500.0
 
 
+# Separates provider from model name in MODEL, e.g. "anthropic:claude-...".
+MODEL_SEPARATOR = ":"
+DEFAULT_PROVIDER = "anthropic"
+
+
+def split_model_id(model: str) -> tuple[str, str]:
+    """Split a "provider:model" string into its two parts.
+
+    MODEL in .env is written in LangChain's form, "anthropic:claude-haiku-5-5",
+    because init_chat_model() in Step 13 reads it directly. The raw Anthropic
+    SDK wants only the model name, so the custom agent has to strip the prefix.
+
+    Args:
+        model: The MODEL value, with or without a provider prefix.
+
+    Returns:
+        A pair of (provider, model_name). A string with no separator is
+        treated as a bare model name belonging to DEFAULT_PROVIDER, so
+        "claude-haiku-5-5" gives ("anthropic", "claude-haiku-5-5").
+
+    Raises:
+        ValueError: If model is empty, or either side of the separator is
+            blank - "anthropic:" names no model and would fail far away
+            from here, inside the API call.
+    """
+    if not model or model.strip() == "":
+        raise ValueError("MODEL is empty")
+    model = model.strip()
+    if MODEL_SEPARATOR not in model:
+        return DEFAULT_PROVIDER, model
+    provider, model_name = model.split(MODEL_SEPARATOR, 1)
+    if not provider or not model_name:
+        raise ValueError(f"MODEL must be 'provider:model', got {model!r}")
+    return provider, model_name
+
+
 @dataclass(frozen=True)
 class Config:
     """Resolved settings for one run of the app."""
