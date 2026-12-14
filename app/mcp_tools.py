@@ -21,6 +21,8 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from anthropic.types import ToolParam
+from langchain_core.tools import BaseTool
+from langchain_mcp_adapters.tools import load_mcp_tools
 from mcp import ClientSession, StdioServerParameters, stdio_client
 from mcp.types import CallToolResult, TextContent  # noqa: F401 - TextContent is for result_to_text
 
@@ -132,3 +134,31 @@ async def mcp_tools(preload: bool = True) -> AsyncGenerator[tuple[list[ToolParam
             if preload:
                 await session.call_tool(LOAD_SAMPLE, {})
             yield tools, make_caller(session)
+
+
+@asynccontextmanager
+async def langchain_mcp_tools(preload: bool = True) -> AsyncGenerator[list[BaseTool]]:
+    """Start the MCP server and yield its tools in LangChain's shape.
+
+    The same server and the same session as mcp_tools() above; only the tool
+    shape differs. The custom agent wants Anthropic ToolParams, while the
+    graph wants LangChain BaseTools so they can be bound to any provider's
+    model. load_mcp_tools does that conversion, verified against the
+    installed langchain-mcp-adapters==0.3.2.
+
+    Args:
+        preload: Call load_sample once on connect, so the server has a file
+            before the model is asked anything about it.
+
+    Yields:
+        The server's tools as LangChain BaseTools, ready for bind_tools.
+    """
+    params = StdioServerParameters(command=SERVER_COMMAND, args=SERVER_ARGS, cwd=str(PROJECT_ROOT))
+    async with stdio_client(params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            if preload:
+                await session.call_tool(LOAD_SAMPLE, {})
+            tools = await load_mcp_tools(session)
+            logger.info("loaded %d LangChain tools from the MCP server", len(tools))
+            yield tools

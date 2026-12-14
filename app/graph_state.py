@@ -13,6 +13,7 @@ PARSE = "parse"
 ANALYSE = "analyse"
 HUMAN_REVIEW = "human_review"
 EXPLAIN = "explain"
+QA = "qa"
 
 
 class AgentState(TypedDict, total=False):
@@ -24,6 +25,9 @@ class AgentState(TypedDict, total=False):
     Attributes:
         text: The raw 835 to analyse. Supplied by the caller.
         sample: A bundled sample filename to read instead of text.
+        question: A free-text question about the loaded file. Its presence
+            is what sends a run down the Q&A branch instead of parse.
+        answer: What Q&A produced, built only from tool results.
         parsed: What parse produced.
         flagged: What analyse produced.
         needs_review: Whether a human must sign off (Step 14 acts on it).
@@ -37,6 +41,8 @@ class AgentState(TypedDict, total=False):
 
     text: str
     sample: str
+    question: str
+    answer: str
     parsed: File
     flagged: tuple[FlaggedClaim, ...]
     needs_review: bool

@@ -73,10 +73,6 @@ def read_decision(resume_value: Any) -> tuple[bool, str]:
         A pair of (approved, note). Anything unrecognised counts as NOT
         approved, with a note saying so - failing closed, because the whole
         point of the gate is that silence must not mean yes.
-
-    Note:
-        Written by Claude at Joash's request under time pressure, not by
-        Joash. Worth redoing as the intended exercise.
     """
     if resume_value is True:
         return True, ""

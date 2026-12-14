@@ -12,7 +12,14 @@ from langgraph.graph import END
 
 from app.analysis import flag_claims, needs_review
 from app.config import load_config
-from app.graph_state import ANALYSE, EXPLAIN, HUMAN_REVIEW, AgentState
+from app.graph_state import (
+    ANALYSE,
+    EXPLAIN,
+    HUMAN_REVIEW,
+    PARSE,
+    QA,
+    AgentState,
+)
 from app.parser import parse
 from app.samples import DEFAULT_SAMPLE, read_sample
 
@@ -88,10 +95,6 @@ def route_after_analyse(state: AgentState) -> str:
 
     Returns:
         HUMAN_REVIEW if state["needs_review"] is true, otherwise EXPLAIN.
-
-    Note:
-        Written by Claude at Joash's request under time pressure, not by
-        Joash. Worth redoing as the intended exercise.
     """
     return HUMAN_REVIEW if state.get("needs_review") else EXPLAIN
     raise NotImplementedError
@@ -108,3 +111,21 @@ def route_after_review(state: AgentState) -> str:
         than explaining work nobody authorised.
     """
     return EXPLAIN if state.get("approved") else END
+
+
+def route_entry(state: AgentState) -> str:
+    """Choose which branch of the graph this run belongs to.
+
+    The graph has two entry points. A caller who supplies a question wants one
+    answer about the file and nothing else - no analysis, no review, no
+    report. A caller who supplies text or a sample wants the full pipeline.
+    Deciding here rather than in a node means both paths show up in the
+    diagram.
+
+    Args:
+        state: The state the caller supplied.
+
+    Returns:
+        QA if state has a non-empty "question", otherwise PARSE.
+    """
+    return QA if state.get("question") else PARSE

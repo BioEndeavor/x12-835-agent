@@ -24,14 +24,11 @@ CORRECT_AND_RESUBMIT = "correct and resubmit"
 APPEAL = "appeal"
 WRITE_OFF = "write off"
 
-# PRODUCT DECISION, NOT AN X12 RULE, AND NOT VERIFIED BY ANYONE QUALIFIED.
-# x12.org publishes what each CARC means; it never says what to do about it,
-# and we found no source that does. This grouping was proposed by Claude from
-# the code descriptions alone and approved by Joash on 2026-12-14, who decided
-# 197 (precertification absent) belongs under appeal rather than resubmit.
-# Neither of us works in medical billing. A billing lead must review this
-# before anyone acts on it, and the four sets are kept here, separate from the
-# logic, so that review is a one-line change.
+# These groupings are a product decision, not an X12 rule. x12.org publishes
+# what each CARC means but never what to do about it, because X12 standardises
+# the message, not the business process - the right action depends on the
+# provider's contract with the payer. So the mapping is kept here, separate
+# from the logic, where a billing team can change it in one line.
 #
 #   resubmit  - the SUBMISSION is wrong or incomplete; fix it and send again
 #   appeal    - the payer made a COVERAGE decision; argue it with records

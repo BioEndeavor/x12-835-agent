@@ -10,6 +10,7 @@ work is in app/graph_nodes.py and the rules are in app/analysis.py and
 app/explain.py, neither of which imports LangGraph.
 """
 
+import asyncio
 import json
 import logging
 import sys
@@ -26,10 +27,15 @@ from app.graph_nodes import (
     route_after_analyse,
     route_after_parse,
     route_after_review,
+    route_entry,
 )
-from app.graph_state import ANALYSE, EXPLAIN, HUMAN_REVIEW, PARSE, AgentState
+from app.graph_state import ANALYSE, EXPLAIN, HUMAN_REVIEW, PARSE, QA, AgentState
+from app.qa import qa_node
 from app.review import human_review_node
 from app.samples import DEFAULT_SAMPLE
+
+# The one command-line switch, so it is not a bare string in main().
+ASK_FLAG = "--ask"
 
 
 def build_graph(checkpointer: Any | None = None) -> Any:
@@ -51,7 +57,11 @@ def build_graph(checkpointer: Any | None = None) -> Any:
     builder.add_node(ANALYSE, analyse_node)
     builder.add_node(HUMAN_REVIEW, human_review_node)
     builder.add_node(EXPLAIN, explain_node)
-    builder.add_edge(START, PARSE)
+    builder.add_node(QA, qa_node)
+    # Two entry points into one graph: a question goes straight to Q&A, a file
+    # goes down the full pipeline. qa_node is async, so a run that reaches it
+    # must use ainvoke; runs down the parse branch can still use invoke.
+    builder.add_conditional_edges(START, route_entry, {QA: QA, PARSE: PARSE})
     # Conditional edges: the function returns the name of the next node.
     builder.add_conditional_edges(PARSE, route_after_parse, {ANALYSE: ANALYSE, END: END})
     builder.add_conditional_edges(
@@ -59,6 +69,7 @@ def build_graph(checkpointer: Any | None = None) -> Any:
     )
     builder.add_conditional_edges(HUMAN_REVIEW, route_after_review, {EXPLAIN: EXPLAIN, END: END})
     builder.add_edge(EXPLAIN, END)
+    builder.add_edge(QA, END)
     return builder.compile(checkpointer=checkpointer or InMemorySaver())
 
 
@@ -68,10 +79,15 @@ def main() -> None:
     .stream() yields one update per node, so you can watch the flow instead of
     only seeing the final state. Usage:
 
-        python -m app.graph_agent                     # the default sample
-        python -m app.graph_agent sample_01_simple.835
+        python -m app.graph_agent                      # the default sample
+        python -m app.graph_agent sample_01_basic.835
+        python -m app.graph_agent --ask "why was LAB1003 denied?"
     """
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    if len(sys.argv) > 2 and sys.argv[1] == ASK_FLAG:
+        asyncio.run(_ask_question(" ".join(sys.argv[2:])))
+        return
+
     sample = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_SAMPLE
     graph = build_graph()
     # Every run needs a thread id now: it is the key the checkpointer saves
@@ -82,6 +98,19 @@ def main() -> None:
     if graph.get_state(config).interrupts:
         decision = _ask(graph.get_state(config).interrupts[0].value)
         _run(graph, Command(resume=decision), config)
+
+
+async def _ask_question(question: str) -> None:
+    """Run the Q&A branch for one question and print the answer.
+
+    Q&A needs ainvoke because qa_node is async. It also needs no checkpointer
+    and no review, so it is a single call with no resume.
+    """
+    graph = build_graph()
+    config = {"configurable": {"thread_id": f"qa-{abs(hash(question))}"}}
+    print(f"\nQ: {question}")
+    state = await graph.ainvoke({"question": question}, config=config)
+    print(f"\nA: {state.get('answer') or state.get('error')}")
 
 
 def _run(graph: Any, payload: Any, config: dict[str, Any]) -> None:
