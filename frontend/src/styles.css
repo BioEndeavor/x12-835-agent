@@ -321,3 +321,42 @@ tr.claim:hover td {
   font-size: 14px;
   color: var(--muted);
 }
+
+/* --- next steps, one per adjustment group --- */
+
+.steps {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.step {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.step-action {
+  min-width: 150px;
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 13.5px;
+}
+
+.step-amount {
+  min-width: 72px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.step-codes {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.more {
+  color: var(--muted);
+  font-size: 12.5px;
+}

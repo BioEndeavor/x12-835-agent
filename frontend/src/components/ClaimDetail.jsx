@@ -1,5 +1,6 @@
 /** The expanded row under a claim: why, and what to do about it. */
 export default function ClaimDetail({ claim, explanation }) {
+  const steps = claim.next_steps ?? [];
   return (
     <tr className="detail">
       <td colSpan={6}>
@@ -9,6 +10,18 @@ export default function ClaimDetail({ claim, explanation }) {
               ? 'Paid in full. Nothing to do.'
               : 'No explanation yet — approve the review to generate one.')}
         </div>
+
+        {steps.length > 0 && (
+          <div className="steps">
+            {steps.map((step) => (
+              <div className="step" key={step.action}>
+                <span className="step-action">{step.action}</span>
+                <span className="step-amount">${step.amount}</span>
+                <span className="step-codes">{step.codes.join(', ')}</span>
+              </div>
+            ))}
+          </div>
+        )}
 
         {claim.patient_responsibility !== '0.00' && (
           <div style={{ marginTop: 6 }}>

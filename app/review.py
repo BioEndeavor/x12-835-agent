@@ -19,7 +19,7 @@ from langgraph.types import interrupt
 
 from app.analysis import DENIED
 from app.config import load_config
-from app.explain import next_step
+from app.explain import next_step, next_steps
 from app.graph_state import AgentState
 
 logger = logging.getLogger(__name__)
@@ -52,6 +52,10 @@ def review_request(state: AgentState) -> dict[str, Any]:
                 "flags": list(claim.flags),
                 "codes": list(claim.reason_codes),
                 "suggested_next_step": next_step(claim),
+                "suggested_next_steps": [
+                    {"action": a.action, "amount": f"{a.amount:.2f}", "codes": list(a.codes)}
+                    for a in next_steps(claim)
+                ],
             }
             for claim in flagged
             if DENIED in claim.flags or claim.unpaid_amount > load_config().review_threshold

@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 from app.cas_codes import is_actionable  # noqa: F401 - used by claim_flags
-from app.models import Claim, File
+from app.models import Adjustment, Claim, File
 
 # The flags a claim can carry. Strings, because they end up in a report a
 # person reads, not only in code.
@@ -37,6 +37,9 @@ class FlaggedClaim:
         flags: Why it was flagged: any of DENIED, UNDERPAID, ACTIONABLE.
         reason_codes: Every CARC on the claim, as "CO-45" strings, for display.
         carc_codes: The same codes bare, e.g. ("45", "2"), for lookups.
+        adjustments: Every CAS adjustment with its amount, so a next step
+            can be worked out per adjustment rather than per claim. One
+            claim often needs several different actions.
     """
 
     claim_id: str
@@ -49,6 +52,7 @@ class FlaggedClaim:
     flags: tuple[str, ...]
     reason_codes: tuple[str, ...] = field(default=())
     carc_codes: tuple[str, ...] = field(default=())
+    adjustments: tuple[Adjustment, ...] = field(default=())
 
 
 def patient_share(claim: Claim) -> Decimal:
@@ -127,6 +131,7 @@ def flag_claims(parsed: File) -> tuple[FlaggedClaim, ...]:
                         f"{adj.group_code}-{adj.reason_code}" for adj in claim.all_adjustments
                     ),
                     carc_codes=tuple(adj.reason_code for adj in claim.all_adjustments),
+                    adjustments=claim.all_adjustments,
                 )
             )
     return tuple(flagged)

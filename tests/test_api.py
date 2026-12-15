@@ -297,3 +297,32 @@ def test_money_is_returned_as_a_string_not_a_float(client: TestClient, fake_mode
     payment = body["file"]["payments"][0]
     assert isinstance(payment["amount"], str)
     assert all(isinstance(c["unpaid"], str) for c in payment["claims"])
+
+
+def test_a_claim_with_three_actions_returns_all_three(client: TestClient, fake_model: Any) -> None:
+    """The API carries every action on a claim, not just the headline.
+
+    A claim can be partly billable, partly written off and partly worth
+    querying with the payer.
+    """
+    raw = read_sample(DEFAULT_SAMPLE).replace(
+        "SE*31*0001~",
+        "CLP*TESTCLM001*1*200.00*120.00**CH*999999~"
+        "NM1*QC*1*EXAMPLE*ALICE****MI*Y1~"
+        "SVC*HC:99213*200.00*120.00**1~"
+        "CAS*CO*45*40.00~"
+        "CAS*PR*1*20.00~"
+        "CAS*PI*119*20.00~"
+        "SE*37*0001~",
+    )
+    reply = client.post("/analyze", files={"file": ("pi.835", raw.encode(), "text/plain")})
+    assert reply.status_code == 200, reply.text
+
+    claims = reply.json()["file"]["payments"][0]["claims"]
+    mixed = next(c for c in claims if c["claim_id"] == "TESTCLM001")
+    assert mixed["next_step"] == "bill patient"
+    assert [(s["action"], s["amount"]) for s in mixed["next_steps"]] == [
+        ("bill patient", "20.00"),
+        ("query payer", "20.00"),
+        ("write off", "40.00"),
+    ]

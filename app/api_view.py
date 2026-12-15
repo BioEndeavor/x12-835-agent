@@ -14,7 +14,7 @@ The frontend only displays these, so a string is enough.
 from decimal import Decimal
 
 from app.analysis import FlaggedClaim
-from app.explain import next_step
+from app.explain import next_step, next_steps
 from app.models import Claim, File, Payment
 from app.reconcile import reconcile
 
@@ -67,6 +67,10 @@ def claim_view(claim: Claim, flagged: FlaggedClaim | None) -> dict:
         "is_denied": claim.is_denied,
         "flags": list(flagged.flags) if flagged else [],
         "next_step": next_step(flagged) if flagged else None,
+        "next_steps": [
+            {"action": a.action, "amount": _money(a.amount), "codes": list(a.codes)}
+            for a in (next_steps(flagged) if flagged else ())
+        ],
         "adjustments": [
             adjustment_view(a.group_code, a.reason_code, a.amount, a.level)
             for a in claim.all_adjustments

@@ -42,7 +42,12 @@ export default function ClaimsTable({ claims, explanations }) {
               <td className="num">{claim.charged}</td>
               <td className="num">{claim.paid}</td>
               <td className="num">{claim.unpaid}</td>
-              <td>{claim.next_step || state}</td>
+              <td>
+                {claim.next_step || state}
+                {claim.next_steps?.length > 1 && (
+                  <span className="more"> +{claim.next_steps.length - 1} more</span>
+                )}
+              </td>
             </tr>,
             open && (
               <ClaimDetail

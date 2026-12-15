@@ -19,16 +19,19 @@ from app.explain import (
     APPEAL,
     BILL_PATIENT,
     CORRECT_AND_RESUBMIT,
+    QUERY_PAYER,
     WRITE_OFF,
     claim_facts,
     format_explanations,
     group_by_payment,
     next_step,
+    next_steps,
 )
 from app.explain_node import explain_node, reply_text
 from app.graph_agent import build_graph
 from app.graph_nodes import parse_node, route_after_parse
 from app.graph_state import ANALYSE
+from app.models import Adjustment
 from app.samples import load_sample
 from tests.conftest import FakeModel, FakeReply, thread
 
@@ -39,8 +42,15 @@ def _claim(
     carc: tuple[str, ...] = (),
     patient: str = "0",
     unpaid: str = "100.00",
+    group: str = "CO",
 ) -> FlaggedClaim:
-    """Build a FlaggedClaim directly, for cases the sample file lacks."""
+    """Build a FlaggedClaim directly, for cases the sample file lacks.
+
+    The adjustments are synthesised from carc, splitting the unpaid amount
+    evenly between them, because next_steps works per adjustment and a claim
+    with codes but no adjustments is not a shape the parser can produce.
+    """
+    share = Decimal(unpaid) / len(carc) if carc else Decimal("0")
     return FlaggedClaim(
         claim_id=claim_id,
         trace_number="T1",
@@ -50,8 +60,11 @@ def _claim(
         unpaid_amount=Decimal(unpaid),
         patient_responsibility=Decimal(patient),
         flags=flags,
-        reason_codes=tuple(f"CO-{c}" for c in carc),
+        reason_codes=tuple(f"{group}-{c}" for c in carc),
         carc_codes=carc,
+        adjustments=tuple(
+            Adjustment(group_code=group, reason_code=c, amount=share, level="line") for c in carc
+        ),
     )
 
 
@@ -156,8 +169,21 @@ def test_claims_are_grouped_by_payment(flagged: tuple) -> None:
 
 def test_the_report_shows_a_next_step_for_every_claim(flagged: tuple) -> None:
     report = format_explanations(flagged, {c.claim_id: "because reasons" for c in flagged})
-    assert report.count("NEXT STEP:") == 4
+    # At least one per claim, and more where a claim needs more than one.
+    assert report.count("NEXT STEP:") >= 4
     assert "Payment 0136505588:" in report
+
+
+def test_the_report_shows_every_action_a_split_claim_needs(flagged: tuple) -> None:
+    """Both parts of a split claim must appear in the report.
+
+    SPLIT1005 is 60.00 to bill and 230.00 to write off. If only the
+    headline showed, the clerk would bill the patient and never learn
+    about the rest.
+    """
+    report = format_explanations(flagged, {c.claim_id: "because reasons" for c in flagged})
+    assert "NEXT STEP: bill patient 60.00 (PR-2)" in report
+    assert "NEXT STEP: write off 230.00 (CO-45, CO-97)" in report
 
 
 def test_the_report_says_so_when_an_explanation_is_missing(flagged: tuple) -> None:
@@ -271,3 +297,91 @@ def test_reply_text_reports_a_reply_with_no_text() -> None:
     reply = FakeReply([{"type": "thinking", "thinking": "", "signature": "x"}])
     assert "no text" in reply_text(reply)
     assert "thinking" in reply_text(reply)
+
+
+# ------------------------------------------------- next_steps, one per group
+
+
+def test_a_claim_needing_three_things_reports_three_actions() -> None:
+    """The case that prompted this: 200.00 CO-45, 60.00 PR-2, 20.00 PI-119.
+
+    A single next step would say "bill patient" and silently drop the rest.
+    """
+    claim = FlaggedClaim(
+        claim_id="MIXED1",
+        trace_number="T1",
+        patient_name="ALICE EXAMPLE",
+        charge_amount=Decimal("200.00"),
+        paid_amount=Decimal("120.00"),
+        unpaid_amount=Decimal("80.00"),
+        patient_responsibility=Decimal("20.00"),
+        flags=(UNDERPAID,),
+        reason_codes=("CO-45", "PR-1", "PI-119"),
+        carc_codes=("45", "1", "119"),
+        adjustments=(
+            Adjustment(group_code="CO", reason_code="45", amount=Decimal("40.00"), level="line"),
+            Adjustment(group_code="PR", reason_code="1", amount=Decimal("20.00"), level="line"),
+            Adjustment(group_code="PI", reason_code="119", amount=Decimal("20.00"), level="line"),
+        ),
+    )
+    steps = next_steps(claim)
+    assert [(s.action, str(s.amount)) for s in steps] == [
+        (BILL_PATIENT, "20.00"),
+        (QUERY_PAYER, "20.00"),
+        (WRITE_OFF, "40.00"),
+    ]
+    # Every penny of the unpaid balance is accounted for by some action.
+    assert sum(s.amount for s in steps) == claim.unpaid_amount
+
+
+def test_a_payer_initiated_reduction_is_queried_not_written_off() -> None:
+    """PI means the payer decided it alone, so there is standing to argue."""
+    claim = _claim(carc=("119",), group="PI")
+    assert next_step(claim) == QUERY_PAYER
+
+
+def test_a_payer_initiated_reduction_past_the_deadline_is_still_written_off() -> None:
+    """Standing to argue is not the same as having a case: CARC 29 is lost."""
+    claim = _claim(carc=("29",), group="PI")
+    assert next_step(claim) == WRITE_OFF
+
+
+def test_the_same_contractual_code_twice_is_summed_into_one_action() -> None:
+    """Two write-offs are one line on a clerk's screen, not two."""
+    claim = _claim(carc=("45", "45"), unpaid="100.00")
+    steps = next_steps(claim)
+    assert len(steps) == 1
+    assert steps[0].amount == Decimal("100.00")
+    assert steps[0].codes == ("CO-45", "CO-45")
+
+
+def test_a_flagged_claim_with_no_adjustments_still_gets_an_action() -> None:
+    """Silence is not an answer: it was flagged, so it needs a disposition."""
+    claim = _claim(flags=(DENIED,), carc=(), unpaid="75.00")
+    steps = next_steps(claim)
+    assert [(s.action, str(s.amount)) for s in steps] == [(WRITE_OFF, "75.00")]
+
+
+def test_the_headline_is_the_first_action_in_priority_order() -> None:
+    """The headline is the money the clinic can still collect.
+
+    A claim that is both billable and written off leads with the part
+    somebody can still be invoiced for.
+    """
+    claim = FlaggedClaim(
+        claim_id="H1",
+        trace_number="T1",
+        patient_name=None,
+        charge_amount=Decimal("100.00"),
+        paid_amount=Decimal("0"),
+        unpaid_amount=Decimal("100.00"),
+        patient_responsibility=Decimal("30.00"),
+        flags=(UNDERPAID,),
+        reason_codes=("CO-45", "PR-2"),
+        carc_codes=("45", "2"),
+        adjustments=(
+            Adjustment(group_code="CO", reason_code="45", amount=Decimal("70.00"), level="line"),
+            Adjustment(group_code="PR", reason_code="2", amount=Decimal("30.00"), level="line"),
+        ),
+    )
+    assert next_step(claim) == BILL_PATIENT

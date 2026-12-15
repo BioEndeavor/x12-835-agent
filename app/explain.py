@@ -11,6 +11,9 @@ The division of labour here is the whole point of the design:
 So a wrong explanation is a wording problem; it can never be a wrong number.
 """
 
+from dataclasses import dataclass
+from decimal import Decimal
+
 from app.analysis import (
     ACTIONABLE,  # noqa: F401 - used by next_step
     DENIED,
@@ -18,11 +21,28 @@ from app.analysis import (
 )
 from app.cas_codes import reason_code
 
-# The four actions SPEC F allows.
+# The four actions SPEC F allows, plus one.
 BILL_PATIENT = "bill patient"
 CORRECT_AND_RESUBMIT = "correct and resubmit"
 APPEAL = "appeal"
 WRITE_OFF = "write off"
+# QUERY_PAYER is not in SPEC F. It exists because a payer-initiated
+# reduction (group PI) or an unexplained other adjustment (OA) is neither
+# agreed to nor formally appealable on its face: somebody has to ask the
+# payer what it was. Collapsing those into "write off" loses money quietly.
+QUERY_PAYER = "query payer"
+
+# Group codes, from app/cas_tables.py. The group code says WHO absorbs the
+# money; the CARC says what went wrong. They are different decisions.
+PR_GROUP = "PR"
+CO_GROUP = "CO"
+PI_GROUP = "PI"
+OA_GROUP = "OA"
+
+# Which action wins when one claim produces several. The patient balance
+# outranks a write-off because it is the only collectable part; a
+# resubmission outranks everything because it is cheap and fast.
+HEADLINE_ORDER = (CORRECT_AND_RESUBMIT, BILL_PATIENT, APPEAL, QUERY_PAYER, WRITE_OFF)
 
 # These groupings are a product decision, not an X12 rule. x12.org publishes
 # what each CARC means but never what to do about it, because X12 standardises
@@ -49,35 +69,97 @@ EXPLAIN_SYSTEM = (
 )
 
 
-def next_step(claim: FlaggedClaim) -> str:
-    """Decide the single action a clerk should take on a claim.
+@dataclass(frozen=True)
+class Action:
+    """One thing a clerk should do, and how much money it is about.
 
-    The rules, in order:
-      1. Denied: look the CARC up in the tables above. RESUBMIT_CODES means
-         CORRECT_AND_RESUBMIT, APPEAL_CODES means APPEAL, anything else
-         (including WRITE_OFF_CODES and unknown codes) means WRITE_OFF.
-      2. Not denied, but the patient owes something: BILL_PATIENT.
-      3. Not denied, no patient share, but an actionable code: APPEAL.
-      4. Anything else: WRITE_OFF.
+    A claim often needs more than one: part written off, part billed to the
+    patient, part worth questioning. Returning a single string loses the rest.
+
+    Attributes:
+        action: One of the five actions above.
+        amount: The money this action covers.
+        codes: The adjustments it came from, as "CO-45" display strings.
+    """
+
+    action: str
+    amount: Decimal
+    codes: tuple[str, ...]
+
+
+def action_for(group_code: str, carc: str) -> str:
+    """Decide what to do about ONE adjustment.
+
+    Order matters and encodes two separate questions. The group code says who
+    absorbs the money; the CARC says whether there is anything to argue about.
+    A payer-initiated reduction gives you standing to argue, but a CARC in
+    WRITE_OFF_CODES means there is no case to make - an expired filing
+    deadline is lost however unilateral the reduction was.
+
+    Args:
+        group_code: CAS01 - CO, PR, PI or OA.
+        carc: The reason code, e.g. "45".
+
+    Returns:
+        One of the five actions.
+    """
+    if group_code == PR_GROUP:
+        return BILL_PATIENT
+    if carc in RESUBMIT_CODES:
+        return CORRECT_AND_RESUBMIT
+    if carc in WRITE_OFF_CODES:
+        return WRITE_OFF
+    if carc in APPEAL_CODES:
+        return APPEAL
+    if group_code in (PI_GROUP, OA_GROUP):
+        return QUERY_PAYER
+    return WRITE_OFF
+
+
+def next_steps(claim: FlaggedClaim) -> tuple[Action, ...]:
+    """Work out every action a claim needs, with the money each covers.
+
+    Adjustments that call for the same action are summed, so a claim with two
+    separate contractual write-offs reports one write-off, not two.
 
     Args:
         claim: A flagged claim from analyse.
 
     Returns:
-        One of BILL_PATIENT, CORRECT_AND_RESUBMIT, APPEAL or WRITE_OFF.
+        One Action per distinct action, in HEADLINE_ORDER. A flagged claim
+        with no adjustments at all returns a single write-off for the unpaid
+        amount: it was flagged for a reason, and silence is not an answer.
     """
-    codes = set(claim.carc_codes)
-    if DENIED in claim.flags:
-        if codes & RESUBMIT_CODES:
-            return CORRECT_AND_RESUBMIT
-        if codes & APPEAL_CODES:
-            return APPEAL
-        return WRITE_OFF
-    if claim.patient_responsibility > 0:
-        return BILL_PATIENT
-    if claim.flags and ACTIONABLE in claim.flags:
-        return APPEAL
-    return WRITE_OFF
+    totals: dict[str, Decimal] = {}
+    codes: dict[str, list[str]] = {}
+    for adj in claim.adjustments:
+        action = action_for(adj.group_code, adj.reason_code)
+        totals[action] = totals.get(action, Decimal("0")) + adj.amount
+        codes.setdefault(action, []).append(f"{adj.group_code}-{adj.reason_code}")
+
+    if not totals:
+        return (Action(WRITE_OFF, claim.unpaid_amount, ()),)
+
+    return tuple(
+        Action(action, totals[action], tuple(codes[action]))
+        for action in HEADLINE_ORDER
+        if action in totals
+    )
+
+
+def next_step(claim: FlaggedClaim) -> str:
+    """Name the single action a clerk should start with.
+
+    The headline, for a table cell that has room for one word. The full
+    picture is next_steps(); this is the first of them, by HEADLINE_ORDER.
+
+    Args:
+        claim: A flagged claim from analyse.
+
+    Returns:
+        One of the five actions.
+    """
+    return next_steps(claim)[0].action
 
 
 def claim_facts(claim: FlaggedClaim) -> str:
@@ -102,10 +184,12 @@ def claim_facts(claim: FlaggedClaim) -> str:
         f"The patient owes {claim.patient_responsibility:.2f}",
         "Adjustments:",
     ]
-    for display, bare in zip(claim.reason_codes, claim.carc_codes, strict=True):
-        described = reason_code(bare)
+    for adj in claim.adjustments:
+        described = reason_code(adj.reason_code)
         text = described.description if described else "not in our code table"
-        lines.append(f"  {display}: {text}")
+        lines.append(f"  {adj.group_code}-{adj.reason_code} {adj.amount:.2f}: {text}")
+    if not claim.adjustments:
+        lines.append("  none in the file")
     return "\n".join(lines)
 
 
@@ -143,6 +227,8 @@ def format_explanations(flagged: tuple[FlaggedClaim, ...], explanations: dict[st
         for claim in claims:
             out.append(f"  {claim.claim_id} ({claim.unpaid_amount:.2f} unpaid)")
             out.append(f"    {explanations.get(claim.claim_id, 'no explanation generated')}")
-            out.append(f"    NEXT STEP: {next_step(claim)}")
+            for action in next_steps(claim):
+                codes = f" ({', '.join(action.codes)})" if action.codes else ""
+                out.append(f"    NEXT STEP: {action.action} {action.amount:.2f}{codes}")
         out.append("")
     return "\n".join(out).rstrip()
